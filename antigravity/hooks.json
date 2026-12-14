@@ -1,0 +1,47 @@
+{
+  "workflow-session-init": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "bash \"$HOME/.gemini/config/plugins/workflow-suite/scripts/hooks/session-start.sh\"",
+        "timeout": 15
+      }
+    ]
+  },
+  "workflow-command-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME/.gemini/config/plugins/workflow-suite/scripts/hooks/pre-run-command.sh\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "manage_task|manage_subagents|schedule|invoke_subagent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME/.gemini/config/plugins/workflow-suite/scripts/hooks/pre-manage-polling.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "workflow-stop-guard": {
+    "enabled": true,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "bash \"$HOME/.gemini/config/plugins/workflow-suite/scripts/hooks/stop-guard.sh\"",
+        "timeout": 25
+      }
+    ]
+  }
+}

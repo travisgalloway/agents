@@ -173,6 +173,15 @@ for pid in $candidates; do
 
   cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1 || true)
 
+  # Ignore macOS launchd system services (cwd=/ or unreadable root/daemon cwd, and Apple system binary paths)
+  if [ "$cwd" = "/" ] || [ -z "$cwd" ]; then
+    case "$cmdline" in
+      /System/*|/usr/libexec/*|/usr/sbin/*|/Library/Apple/*|/sbin/*)
+        continue
+        ;;
+    esac
+  fi
+
   if [ -z "$cwd" ]; then
     # Unreadable is unknown. Report it and leave it; do not treat "no cwd" as "not ours".
     say "UNREADABLE cwd, left alone: pid $pid — ${cmdline}"
