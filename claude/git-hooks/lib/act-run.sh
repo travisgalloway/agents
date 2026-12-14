@@ -83,8 +83,9 @@ act_run() {
   shift 2
   ACT_PENDING=1
   act_snapshot
-  run_limited "$limit" "$log" "$log" act --rm --container-options "--label $ACT_RUN_LABEL" "$@" || rc=$?
+  run_limited "$limit" "$log" "$log" act --rm --container-options "--label $ACT_RUN_LABEL -v act-cache:/root/.cache" "$@" || rc=$?
   act_sweep
+  act_prune_volumes
   ACT_PENDING=0
   return "$rc"
 }
@@ -117,7 +118,7 @@ act_sweep() {
   [ -n "$ids" ] || return 0
   # shellcheck disable=SC2086
   vols=$(docker inspect -f '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}' $ids 2>/dev/null |
-    tr ' ' '\n' | grep -E '^act-' | grep -vx 'act-toolcache' || true)
+    tr ' ' '\n' | grep -E '^act-' | grep -vxE 'act-toolcache|act-cache' || true)
   say "removing $(printf '%s\n' "$ids" | wc -l | tr -d ' ') leftover act container(s)"
   # shellcheck disable=SC2086
   docker rm -f $ids >/dev/null 2>&1 || say "WARNING docker rm failed for: $(printf '%s ' $ids)"
@@ -125,10 +126,36 @@ act_sweep() {
   [ -z "$vols" ] || docker volume rm $vols >/dev/null 2>&1 || say "WARNING docker volume rm failed for: $(printf '%s ' $vols)"
 }
 
+act_prune_volumes() {
+  command -v docker >/dev/null 2>&1 || return 0
+  local running_ids in_use vols filtered="" v count
+  running_ids=$(docker ps -q --filter 'name=^act-' 2>/dev/null || true)
+  in_use=""
+  if [ -n "$running_ids" ]; then
+    # shellcheck disable=SC2086
+    in_use=$(docker inspect -f '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}' $running_ids 2>/dev/null | tr ' ' '\n' | grep -v '^$' | sort -u | tr '\n' ' ' || true)
+  fi
+  vols=$(docker volume ls -q --filter 'name=^act-' 2>/dev/null | grep -vxE 'act-toolcache|act-cache' || true)
+  for v in $vols; do
+    case " $in_use " in
+      *" $v "*) continue ;;
+    esac
+    filtered="${filtered:+$filtered
+}$v"
+  done
+  vols="$filtered"
+  if [ -n "$vols" ]; then
+    count=$(printf '%s\n' "$vols" | wc -l | tr -d ' ')
+    say "removing $count leftover act volume(s)"
+    # shellcheck disable=SC2086
+    docker volume rm $vols >/dev/null 2>&1 || say "WARNING docker volume rm failed for: $(printf '%s ' $vols)"
+  fi
+}
+
 hook_cleanup() {
   if [ -n "$CUR_PID" ]; then stop_group "$CUR_PID"; fi
   if [ -n "$CUR_WD" ]; then stop_group "$CUR_WD"; fi
-  if [ "$ACT_PENDING" = 1 ]; then act_sweep; fi
+  if [ "$ACT_PENDING" = 1 ]; then act_sweep; act_prune_volumes; fi
   rm -rf "$TMP"
 }
 

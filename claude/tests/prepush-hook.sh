@@ -135,6 +135,7 @@ assert_contains "act output shown" "$OUT" "STUBACT step failed"
 assert_contains "act ran the pull_request event on the file" "$(cat "$STUB_LOG")" "pull_request -W .github/workflows/ci.yml"
 assert_contains "act removes containers after a failure" "$(cat "$STUB_LOG")" "CALL act --rm"
 assert_contains "act labels this run's containers" "$(cat "$STUB_LOG")" "--container-options --label claude.githook.run=pre-push-"
+assert_contains "act mounts persistent cache volume" "$(cat "$STUB_LOG")" "-v act-cache:/root/.cache"
 try_push STUB_ACT_RC=1 STUB_DOCKER_LEFTOVER=1
 assert_eq "act failure rejected" "1" "$RC"
 assert_contains "the label sweep removes a leftover container" "$(cat "$STUB_LOG")" "CALL docker rm -f STUBCID"
@@ -169,6 +170,26 @@ assert_eq "SKIP_HOOKS=1 passes" "0" "$RC"
 assert_contains "says so" "$OUT" "SKIP_HOOKS=1"
 assert_eq "no act call" "0" "$(calls act)"
 assert_eq "no docker call" "0" "$(calls docker)"
+
+section ".agents/act-verified stamp enforces HEAD SHA and TTL"
+mkdir -p "$REPO/.agents"
+head_sha=$(git -C "$REPO" rev-parse HEAD)
+# Fresh stamp with mismatched SHA must NOT bypass act
+printf '{"ts":%s,"sha":"deadbeef"}\n' "$(date +%s)" > "$REPO/.agents/act-verified"
+try_push STUB_ACT_RC=1
+assert_eq "mismatched SHA does not bypass act" "1" "$RC"
+assert_eq "act still called on mismatched SHA" "1" "$(calls act)"
+# Expired stamp with matching SHA must NOT bypass act
+printf '{"ts":%s,"sha":"%s"}\n' "$(( $(date +%s) - 20000 ))" "$head_sha" > "$REPO/.agents/act-verified"
+try_push STUB_ACT_RC=1
+assert_eq "expired stamp does not bypass act" "1" "$RC"
+assert_eq "act still called on expired stamp" "1" "$(calls act)"
+# Fresh stamp with matching SHA bypasses act
+printf '{"ts":%s,"sha":"%s"}\n' "$(date +%s)" "$head_sha" > "$REPO/.agents/act-verified"
+try_push STUB_ACT_RC=1
+assert_eq "fresh matching SHA stamp bypasses act" "0" "$RC"
+assert_eq "act skipped on fresh matching stamp" "0" "$(calls act)"
+rm -rf "$REPO/.agents"
 
 # ============================================================ timeout
 section "PREPUSH_ACT_TIMEOUT"

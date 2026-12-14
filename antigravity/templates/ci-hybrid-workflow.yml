@@ -1,0 +1,52 @@
+# Hybrid CI: changed-file-scoped native tests run locally (`scripts/run-local-ci.sh`, no mandatory
+# `act`/Docker), and cloud CI runs on GitHub only when a finished non-docs PR is opened.
+#
+# Cost & Speed Optimizations for GitHub Actions Billing:
+# 1. Trigger ONLY on `pull_request` (targeting `main`, ignoring docs-only paths) and `workflow_dispatch`.
+# 2. `concurrency` with `cancel-in-progress: true` immediately terminates superseded cloud runs.
+# 3. Explicit `timeout-minutes` caps prevent hung cloud jobs from burning the 360-minute default
+#    GitHub Actions runner ceiling.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - '**/*.txt'
+      - 'docs/**'
+      - 'openspec/**'
+      - '.planning/**'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Runs locally under act via `scripts/run-local-ci.sh` (`act workflow_dispatch -j local-commit-check`).
+  # GitHub never fires workflow_dispatch automatically, so this costs 0 GitHub Actions minutes.
+  local-commit-check:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fast lint and unit tests
+        run: |
+          echo "replace with the project's fast checks, e.g. npm run lint && npm test"
+
+  # Runs on GitHub only when a pull request opens or updates at the end of a /work or /backlog run
+  # (and once locally under `act pull_request` via `scripts/run-local-ci.sh` before pushing).
+  cloud-pre-merge-check:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Full pre-merge suite
+        run: |
+          echo "replace with the integration suite, e.g. npm ci && npm run test:e2e"

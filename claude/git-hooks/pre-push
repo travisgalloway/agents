@@ -27,7 +27,26 @@ hook_traps
 
 EXCLUDE=${PREPUSH_ACT_EXCLUDE:-claude-review.yml}
 TIMEOUT=${PREPUSH_ACT_TIMEOUT:-15m}
+ACT_VERIFIED_TTL=${ACT_VERIFIED_TTL:-14400}
 ZERO_SHA=0000000000000000000000000000000000000000
+
+has_fresh_act_stamp() {
+  [[ "${ACT_VERIFIED_TTL:-}" =~ ^[0-9]+$ ]] || return 1
+  local common_dir main_root="" head_sha stamp ts stamp_sha now
+  common_dir=$(git rev-parse --git-common-dir 2>/dev/null || true)
+  [ -n "$common_dir" ] && main_root=$(cd "$common_dir/.." 2>/dev/null && pwd || true)
+  head_sha=$(git rev-parse HEAD 2>/dev/null || true)
+  for stamp in ".agents/act-verified" "${main_root:+$main_root/.agents/act-verified}"; do
+    [ -n "$stamp" ] && [ -f "$stamp" ] || continue
+    ts=$(sed -n 's/.*"ts"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$stamp" 2>/dev/null | head -1)
+    [[ "${ts:-}" =~ ^[0-9]+$ ]] || continue
+    stamp_sha=$(sed -n 's/.*"sha"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$stamp" 2>/dev/null | head -1)
+    [ -n "$head_sha" ] && [ "$stamp_sha" != "$head_sha" ] && continue
+    now=$(date +%s)
+    [ $((now - ts)) -ge 0 ] && [ $((now - ts)) -le "$ACT_VERIFIED_TTL" ] && return 0
+  done
+  return 1
+}
 
 # ---------------------------------------------------------------- guards
 
@@ -77,25 +96,46 @@ pr_workflows() {
   done
 }
 
+# workflow_timeout <file>: when PREPUSH_ACT_TIMEOUT is unset, honor the highest timeout-minutes in
+# the workflow file if it exceeds the 15m default.
+workflow_timeout() {
+  if [ -n "${PREPUSH_ACT_TIMEOUT:-}" ]; then
+    printf '%s\n' "$PREPUSH_ACT_TIMEOUT"
+    return 0
+  fi
+  local max_m
+  max_m=$(awk '/^[[:space:]]*timeout-minutes:[[:space:]]*[0-9]+/ {
+    sub(/.*timeout-minutes:[[:space:]]*/, ""); sub(/[^0-9].*/, "")
+    if ($0 + 0 > m) m = $0 + 0
+  } END { print m + 0 }' "$1" 2>/dev/null || printf '0')
+  if [ "${max_m:-0}" -gt 15 ]; then
+    printf '%sm\n' "$max_m"
+  else
+    printf '%s\n' "$TIMEOUT"
+  fi
+}
+
 phase_act() {
   command -v act >/dev/null 2>&1 || { say "act not installed; local CI run skipped"; return 0; }
   [ -d .github/workflows ] || return 0
-  local files f limit rc
+  local files f limit wf_timeout rc
   files=$(pr_workflows)
   [ -n "$files" ] || return 0
   if ! docker info >/dev/null 2>&1; then
     die "docker is not running, so the pull_request workflows cannot run. Start Docker, or set SKIP_PREPUSH_ACT=1 to bypass."
   fi
-  limit=$(to_seconds "$TIMEOUT") || die "PREPUSH_ACT_TIMEOUT=$TIMEOUT is not a duration (N, Ns, Nm or Nh)."
+  to_seconds "$TIMEOUT" >/dev/null || die "PREPUSH_ACT_TIMEOUT=$TIMEOUT is not a duration (N, Ns, Nm or Nh)."
 
   while IFS= read -r f; do
+    wf_timeout=$(workflow_timeout "$f")
+    limit=$(to_seconds "$wf_timeout") || die "PREPUSH_ACT_TIMEOUT=$wf_timeout is not a duration (N, Ns, Nm or Nh)."
     say "running $f under act (pull_request)"
     rc=0
     act_run "$TMP/act.log" "$limit" pull_request -W "$f" || rc=$?
     if [ "$rc" -ne 0 ]; then
       tail -n 80 "$TMP/act.log" >&2
       if [ "$rc" -eq 124 ]; then
-        die "$f timed out after $TIMEOUT under act, which counts as a rejection. Raise PREPUSH_ACT_TIMEOUT, or set SKIP_PREPUSH_ACT=1 to bypass."
+        die "$f timed out after $wf_timeout under act, which counts as a rejection. Raise PREPUSH_ACT_TIMEOUT, or set SKIP_PREPUSH_ACT=1 to bypass."
       fi
       die "$f failed under act. Fix the failure, or set SKIP_PREPUSH_ACT=1 to bypass."
     fi
@@ -124,6 +164,8 @@ main() {
   # Both skips cover the act phase only; the repo's own pre-push.local still runs.
   if [ "${SKIP_PREPUSH_ACT:-0}" = "1" ]; then
     say "SKIP_PREPUSH_ACT=1 set, skipping the local act run"
+  elif has_fresh_act_stamp; then
+    say "local act already verified in this run (.agents/act-verified); skipping duplicate act run"
   elif pushes_commits; then
     phase_act
   fi
