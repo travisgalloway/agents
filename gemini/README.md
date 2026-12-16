@@ -1,20 +1,7 @@
-# Gemini and Antigravity configuration
+# Gemini CLI configuration (Reserved)
 
-Not populated yet. This directory is reserved for the Gemini and Antigravity side of the
-same setup, so both toolchains share one repository.
+> **Note (as of Nov 2026):** Antigravity is populated and actively maintained in [`antigravity/`](../antigravity/) (installed via [`install/antigravity.sh`](../install/antigravity.sh)).
 
-On this machine the configuration lives in two places.
+This `gemini/` directory remains reserved for non-plugin Gemini CLI configuration (`~/.gemini/config/config.json`, `mcp_config.json`, or per-project CLI settings) if needed in the future.
 
-| Path | Holds |
-|---|---|
-| `~/.gemini/config/` | `config.json`, `mcp_config.json`, and per-project settings. |
-| `~/.antigravity-ide/` | `argv.json` and installed extensions. |
-
-The rest of `~/.gemini` is runtime state: conversations, caches, logs, crash reports, and
-per-session scratch. None of it belongs in version control.
-
-When this side is populated, follow the shape the Claude side already uses. Keep
-`gemini/` a plain mirror of the shareable files, add an installer beside
-`install/claude.sh`, and describe every tracked file in `docs/`. Where an absolute path
-has to appear in a file, write `__GEMINI_HOME__` and let the installer render it, so no
-username reaches this public repository.
+Runtime state under `~/.gemini` (conversations, brain transcripts, caches, logs, crash reports, and scratch files) does not belong in version control.

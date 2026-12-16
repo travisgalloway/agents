@@ -85,7 +85,7 @@ Run two focused subagent passes via `invoke_subagent` (obeying `rules/AGENTS.md`
 
 ### Pass A — Adversarial Flow Verifier & Remediator
 
-- **Subagent**: `work-exec-neon` (`Model: "inherit"`, Neon Medium/High) for `cross-repo-spec`, complex state machines, security/auth, or multi-module workflows; `work-exec` (Hydrogen High) for standard single-repo changes.
+- **Subagent**: `work-exec` (`Model: "pro"`) for `cross-repo-spec`, complex state machines, security/auth, or multi-module workflows; `work-exec` (`Model: "inherit"`) for standard single-repo changes.
 - **Role**: `"Adversarial Flow Verifier"`
 - **Brief must include**:
   - Target repo/worktree path(s) and OpenSpec delta spec / `contextFiles` paths

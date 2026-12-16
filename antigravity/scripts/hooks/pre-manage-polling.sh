@@ -45,9 +45,10 @@ if [ "$tool_name" = "invoke_subagent" ]; then
   if [ "$ws_mode" != "branch" ] && [ "$ws_mode" != "share" ] && [ -n "$transcript" ] && [ -r "$transcript" ]; then
     last_cid=$(tail -n 10 "$transcript" 2>/dev/null | sed -n 's/.*\\"conversationId\\":[[:space:]]*\\"\([0-9a-fA-F-]\{36\}\)\\".*/\1/p' | tail -n 1)
     if [ -n "$last_cid" ]; then
-      # Check if $last_cid was neither killed nor returned a message since it was created
+      # Check if $last_cid was neither killed, returned a message, nor flagged stalled by watchdog since it was created
       after_lines=$(awk -v id="$last_cid" 'found { print } index($0, id) { found=1 }' "$transcript" 2>/dev/null || true)
-      if ! printf '%s\n' "$after_lines" | grep -qE "(sender=$last_cid |Successfully killed)" 2>/dev/null; then
+      last_cid_re=$(printf '%s' "$last_cid" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
+      if ! printf '%s\n' "$after_lines" | grep -qE "(sender=${last_cid_re} |Successfully killed|SUBAGENT_(STALLED|STUCK_WATCH_MODE|TIMEOUT)[[:space:]]+subagent=${last_cid_re}([^A-Za-z0-9_-]|$))" 2>/dev/null; then
         jq -cn --arg id "$last_cid" '{
           decision: "deny",
           reason: ("Subagent " + $id + " is ALREADY running in the background and has not finished yet. Do NOT call invoke_subagent or any other tool right now! Output ONLY a 1-sentence status message with ZERO tool calls to end your turn and wait for subagent " + $id + " to complete.")
@@ -143,6 +144,11 @@ if [ "$tool_name" = "manage_subagents" ] && { [ "$action" = "kill" ] || [ "$acti
       [ -n "$cid" ] || continue
       # If this subagent has NOT sent any message back to the parent transcript yet:
       if ! grep -qF "sender=$cid " "$transcript" 2>/dev/null; then
+        # Allow immediate kill if subagent-watchdog.sh already flagged this subagent as stalled/stuck/timed out
+        cid_re=$(printf '%s' "$cid" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
+        if grep -qE "SUBAGENT_(STALLED|STUCK_WATCH_MODE|TIMEOUT)[[:space:]]+subagent=$cid_re([^A-Za-z0-9_-]|$)" "$transcript" 2>/dev/null; then
+          continue
+        fi
         # Check if it was spawned recently (in the last 10 transcript steps or < 600s old)
         recently_spawned=0
         if tail -n 10 "$transcript" 2>/dev/null | grep -qF "$cid"; then

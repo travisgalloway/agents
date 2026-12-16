@@ -16,7 +16,7 @@ Check GitHub Actions CI status for the current pull request and remediate any te
 - **Model Selection**:
   - **Execution & Test/Build Remediation (`gemini-4-hydrogen-high` default; `claude-opus-5-5-medium` under `--claude`)**: Standard lint, typecheck, build, unit, and integration test fixes.
   - **Complex Root-Cause Diagnosis (`gemini-4-neon-medium` / `gemini-4-neon-high` via `debugger` `Model: "inherit"` default)**: Multi-module regressions, concurrency/race conditions, flaky E2E deadlocks, or attempt #3+.
-  - **Frontier Escalation (`gemini-4-carbon-medium` — USER APPROVAL REQUIRED)**: Only after explicit user approval via `ask_question` (never auto-escalate).
+  - **Complex Escalation (`Model: "pro"`)**: Escalate to `Model: "pro"` on complex cross-module or concurrency CI failures.
 
 ## Step 0: Local Mode (`local`)
 Only when invoked with `local` (e.g. `/ci local`). Steps 1 to 4 do not apply; stop after this step.

@@ -65,8 +65,10 @@ assert_rc "skills/qa/references/workflow-docs-oracle.md exists" 0 test -f "$AGY_
 assert_rc "skills/work-spec/SKILL.md exists and covers propose -> apply -> code-review -> archive+sync" 0 grep -qF "openspec validate --specs" "$AGY_ROOT/skills/work-spec/SKILL.md"
 assert_rc "skills/work-spec/references/docs-and-adversarial-verification.md exists" 0 test -f "$AGY_ROOT/skills/work-spec/references/docs-and-adversarial-verification.md"
 assert_rc "skills/work-spec/SKILL.md includes adversarial flow verification and workflow docs" 0 grep -qF "docs-and-adversarial-verification.md" "$AGY_ROOT/skills/work-spec/SKILL.md"
+assert_rc "skills/work-spec/SKILL.md clusters related issues into multiple ordered OpenSpec changes" 0 grep -qF "Cluster related issues/tasks into ordered OpenSpec changes" "$AGY_ROOT/skills/work-spec/SKILL.md"
 assert_rc "skills/backlog-spec/SKILL.md exists and enforces worktrees + ledger + swarm opt-in" 0 grep -qF "_spec-backlog-ledger.jsonl" "$AGY_ROOT/skills/backlog-spec/SKILL.md"
 assert_rc "skills/backlog-spec/SKILL.md includes adversarial flow verification and workflow docs" 0 grep -qF "docs-and-adversarial-verification.md" "$AGY_ROOT/skills/backlog-spec/SKILL.md"
+assert_rc "skills/backlog-spec/SKILL.md clusters related issues into cohesive OpenSpec changes" 0 grep -qF "Cluster related issues/tasks into cohesive OpenSpec changes" "$AGY_ROOT/skills/backlog-spec/SKILL.md"
 
 section "2. Agents frontmatter, model tiers, no send_message, and skill references"
 agent_count=0
@@ -110,9 +112,9 @@ for f in "$AGY_ROOT"/agents/*.md; do
     fi
   done
 done
-assert_eq "all 8 agents present and checked (including work-exec-neon and work-exec-carbon)" "8" "$agent_count"
-assert_rc "agents/work-exec-neon.md exists for Neon complex/architectural tier" 0 test -f "$AGY_ROOT/agents/work-exec-neon.md"
-assert_rc "agents/work-exec-carbon.md exists for user-approved Carbon tier" 0 test -f "$AGY_ROOT/agents/work-exec-carbon.md"
+assert_eq "all 6 model-independent agents present and checked" "6" "$agent_count"
+assert_rc "legacy agents/work-exec-neon.md removed (consolidated into work-exec.md)" 1 test -f "$AGY_ROOT/agents/work-exec-neon.md"
+assert_rc "legacy agents/work-exec-carbon.md removed (consolidated into work-exec.md)" 1 test -f "$AGY_ROOT/agents/work-exec-carbon.md"
 assert_rc "skills/work/references/swarm-execution.md exists" 0 test -f "$AGY_ROOT/skills/work/references/swarm-execution.md"
 assert_rc "skills/work/references/e2e-delivery.md exists" 0 test -f "$AGY_ROOT/skills/work/references/e2e-delivery.md"
 assert_rc "skills/audit/references/swarm-audit.md exists" 0 test -f "$AGY_ROOT/skills/audit/references/swarm-audit.md"
@@ -141,22 +143,16 @@ done
 assert_rc "work/SKILL.md supports --swarm opt-in flag and never auto-enables from parallel=N" 0 grep -qF "**never** sets \`{use_swarm}\` on its own" "$AGY_ROOT/skills/work/SKILL.md"
 assert_rc "backlog/SKILL.md supports --swarm opt-in flag and never auto-enables from parallel=N" 0 grep -qF "**never** sets \`{use_swarm}\` on its own" "$AGY_ROOT/skills/backlog/SKILL.md"
 assert_rc "ci/SKILL.md does not auto-spawn swarm on >=3 failing jobs" 1 grep -qF "≥3 distinct failing jobs" "$AGY_ROOT/skills/ci/SKILL.md"
-assert_rc "AGENTS.md documents --claude Sonnet 5.5 and Opus 5.5 routing" 0 grep -qF "claude-opus-5-5-medium" "$AGY_ROOT/rules/AGENTS.md"
 assert_rc "AGENTS.md enforces single-branch execution (no PR stacks)" 0 grep -qF "Do NOT use PR stacks" "$AGY_ROOT/rules/AGENTS.md"
 assert_rc "work/SKILL.md ships single PR via ship-branch.sh --branch (no --stack)" 1 grep -qF "ship-branch.sh --stack" "$AGY_ROOT/skills/work/SKILL.md"
 assert_rc "backlog/SKILL.md ships single PR via ship-branch.sh --branch (no --stack)" 1 grep -qF "ship-branch.sh --stack" "$AGY_ROOT/skills/backlog/SKILL.md"
-assert_rc "work-exec.md defaults to model: inherit (Gemini 4 Hydrogen High)" 0 grep -qxF "model: inherit" "$AGY_ROOT/agents/work-exec.md"
-assert_rc "work-exec-neon.md defaults to model: inherit (Gemini 4 Neon Medium / High)" 0 grep -qxF "model: inherit" "$AGY_ROOT/agents/work-exec-neon.md"
-assert_rc "AGENTS.md documents Gemini 4 Neon default & Hydrogen delegation" 0 grep -qF "gemini-4-neon-medium" "$AGY_ROOT/rules/AGENTS.md"
-assert_rc "AGENTS.md documents Gemini 4 Hydrogen delegation" 0 grep -qF "gemini-4-hydrogen-high" "$AGY_ROOT/rules/AGENTS.md"
-assert_rc "AGENTS.md gates Gemini 4 Carbon behind explicit user approval" 0 grep -qF "Mandatory User Approval Gate for Gemini 4 Carbon" "$AGY_ROOT/rules/AGENTS.md"
-assert_rc "scripts/pre-commit.sh defaults to gemini-4-hydrogen-low with gemini-4-neon-medium fallback" 0 grep -qF "gemini-4-neon-medium" "$AGY_ROOT/scripts/pre-commit.sh"
-assert_rc "work-exec*.md does not preload unused skills/pr" 1 grep -qF "skills/pr" "$AGY_ROOT/agents/work-exec.md" "$AGY_ROOT/agents/work-exec-neon.md" "$AGY_ROOT/agents/work-exec-carbon.md"
-assert_rc "work/SKILL.md supports --claude flag" 0 grep -qF "Strip \`--claude\` or \`claude\`" "$AGY_ROOT/skills/work/SKILL.md"
-assert_rc "backlog/SKILL.md supports --claude flag" 0 grep -qF "\`--claude\` or \`claude\`" "$AGY_ROOT/skills/backlog/SKILL.md"
-for ia in work-scout.md work-plan.md work-exec.md work-exec-neon.md work-exec-carbon.md remediator.md code-reviewer.md debugger.md; do
-  assert_rc "agents/$ia uses model: inherit for Neon/Hydrogen/Carbon/--claude session model inheritance" 0 grep -qxF "model: inherit" "$AGY_ROOT/agents/$ia"
+assert_rc "AGENTS.md documents model-independent capability-tier routing (inherit/flash/pro)" 0 grep -qF "Model-Independent Capability-Tier Routing" "$AGY_ROOT/rules/AGENTS.md"
+assert_rc "work-exec.md does not preload unused skills/pr" 1 grep -qF "skills/pr" "$AGY_ROOT/agents/work-exec.md"
+for ia in work-scout.md work-plan.md work-exec.md remediator.md code-reviewer.md debugger.md; do
+  assert_rc "agents/$ia uses model: inherit for model-independent routing" 0 grep -qxF "model: inherit" "$AGY_ROOT/agents/$ia"
 done
+carbon_refs=$(grep -rnE '(work-exec-neon|work-exec-carbon|gemini-4-carbon)' "$AGY_ROOT"/agents "$AGY_ROOT"/rules "$AGY_ROOT"/skills "$AGY_ROOT"/templates 2>/dev/null | wc -l | tr -d ' ')
+assert_eq "zero work-exec-neon, work-exec-carbon, or gemini-4-carbon references remain" "0" "$carbon_refs"
 
 section "3. Rules frontmatter"
 rule_count=0

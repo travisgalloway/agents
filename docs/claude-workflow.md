@@ -1,5 +1,7 @@
 # How the pieces fit together
 
+> **Stale notice (Nov 2026):** Antigravity ([`antigravity/`](../antigravity/)) is now the primary daily driver. This legacy Claude Code workflow guide is retained for historical reference only and is no longer actively updated.
+
 The catalog names each file. This document explains the machine they form, because the
 individual descriptions do not convey it. Read it before changing anything, since most
 of the design exists to prevent a specific failure that already happened once.

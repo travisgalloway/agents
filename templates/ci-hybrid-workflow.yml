@@ -1,46 +1,50 @@
-# Hybrid CI: fast checks run on your machine under nektos/act before every commit; the full suite
-# runs on GitHub only for a pull request.
+# Hybrid CI: changed-file-scoped native tests run locally (`scripts/run-local-ci.sh`, no mandatory
+# `act`/Docker), and cloud CI runs on GitHub only when a finished non-docs PR is opened.
 #
-# Local:  act workflow_dispatch -j local-commit-check      (what the pre-commit gate runs)
-#         act pull_request -W <this file>                  (what the pre-push gate runs)
-# Cloud:  pull_request only. GitHub never fires workflow_dispatch on its own, and act selects the
-#         local job by that event, so neither side runs the other's job.
-#
-# act's default actor is "nektos/act", so an `if: github.actor == 'nektos'` guard never matches.
-# Keying on the event name is what makes the split hold.
-#
-# The local job can also live in its own file with `on: workflow_dispatch` alone, which suits a
-# repository whose tests require every job in ci.yml to be gated by an aggregate job.
+# Cost & Speed Optimizations for GitHub Actions Billing:
+# 1. Trigger ONLY on `pull_request` (targeting `main`, ignoring docs-only paths) and `workflow_dispatch`.
+# 2. `concurrency` with `cancel-in-progress: true` immediately terminates superseded cloud runs.
+# 3. Explicit `timeout-minutes` caps prevent hung cloud jobs from burning the 360-minute default
+#    GitHub Actions runner ceiling.
 name: CI
 
 on:
   pull_request:
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - '**/*.txt'
+      - 'docs/**'
+      - 'openspec/**'
+      - '.planning/**'
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  # Runs under act before each commit. Keep it to what finishes in a minute or two.
+  # Runs locally under act via `scripts/run-local-ci.sh` (`act workflow_dispatch -j local-commit-check`).
+  # GitHub never fires workflow_dispatch automatically, so this costs 0 GitHub Actions minutes.
   local-commit-check:
     if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Fast lint and unit tests
         run: |
           echo "replace with the project's fast checks, e.g. npm run lint && npm test"
 
-  # Runs on GitHub when a pull request opens or updates. Name this job in the branch ruleset's
-  # required status checks so the merge waits for it.
+  # Runs on GitHub only when a pull request opens or updates at the end of a /work or /backlog run
+  # (and once locally under `act pull_request` via `scripts/run-local-ci.sh` before pushing).
   cloud-pre-merge-check:
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Full pre-merge suite

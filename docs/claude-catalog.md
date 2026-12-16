@@ -1,5 +1,7 @@
 # Catalog of the Claude configuration
 
+> **Stale notice (Nov 2026):** Antigravity ([`antigravity/`](../antigravity/)) is now the primary daily driver. This Claude Code catalog is retained for historical reference only and is no longer actively updated.
+
 Every file this repository installs into `~/.claude`, with one line saying what it does.
 The tables follow the directory layout under `claude/`. For how the parts work together,
 read [claude-workflow.md](claude-workflow.md).

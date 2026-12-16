@@ -122,11 +122,18 @@ if [ -f "$marker" ]; then
       printf '  Hung process tree at timeout:\n'
       printf '%s\n' "$hung_snapshot" | sed 's/^/    /'
     fi
-    printf '  Likely cause: an unbounded stream or async generator (e.g., SSE/WebSocket loop under httpx.ASGITransport or TestClient), an unclosed server/connection, or a deadlock waiting on an event that never fires.\n'
-    printf '  CRITICAL httpx.ASGITransport trap: ASGITransport.handle_async_request() awaits self.app(scope, receive, send) to completion and buffers ALL body chunks BEFORE async with client.stream(...) ever enters its body block!\n'
-    printf '    - Putting `break` inside `async for line in r.aiter_lines():`, calling `await r.aclose()`, or calling `broadcaster.close()` inside/after `async with client.stream(...)` NEVER EXECUTES if the server generator loops forever.\n'
-    printf '    - Do NOT probe this with another unbounded `python -c "... while True: yield ..."` command.\n'
-    printf '    - Fix: trigger `broadcaster.close()` (or finite generator exit) from a concurrent `asyncio.create_task(...)` started BEFORE entering `async with client.stream(...)`, and guard with `asyncio.wait_for(..., timeout=5.0)`.\n'
+    if printf '%s\n%s\n' "$cmd" "$hung_snapshot" | grep -Eiq '(vitest|jest|playwright|node_modules/\.bin/(vitest|jest)|(npm|pnpm|yarn|bun)[[:space:]].*test)'; then
+      printf '  Likely cause (Vitest/Jest/Node test hang): interactive watch mode or open handles (unclosed HTTP servers, WebSockets, intervals/timers, or hung tinypool/jsdom workers).\n'
+      printf '  Vitest/Jest remediation:\n'
+      printf '    - Always run single-shot non-watch mode: `CI=true npx vitest run` (or `vitest --watch=false`, `jest --watchAll=false`).\n'
+      printf '    - If tests pass but the runner never exits, close servers/timers/DB pools in `afterAll`/`afterEach` (call `vi.useRealTimers()` if fake timers were used), or try `--pool=forks` / `--testTimeout=15000`.\n'
+    else
+      printf '  Likely cause: an unbounded stream or async generator (e.g., SSE/WebSocket loop under httpx.ASGITransport or TestClient), an unclosed server/connection, or a deadlock waiting on an event that never fires.\n'
+      printf '  CRITICAL httpx.ASGITransport trap: ASGITransport.handle_async_request() awaits self.app(scope, receive, send) to completion and buffers ALL body chunks BEFORE async with client.stream(...) ever enters its body block!\n'
+      printf '    - Putting `break` inside `async for line in r.aiter_lines():`, calling `await r.aclose()`, or calling `broadcaster.close()` inside/after `async with client.stream(...)` NEVER EXECUTES if the server generator loops forever.\n'
+      printf '    - Do NOT probe this with another unbounded `python -c "... while True: yield ..."` command.\n'
+      printf '    - Fix: trigger `broadcaster.close()` (or finite generator exit) from a concurrent `asyncio.create_task(...)` started BEFORE entering `async with client.stream(...)`, and guard with `asyncio.wait_for(..., timeout=5.0)`.\n'
+    fi
   } >&2
   exit 124
 fi

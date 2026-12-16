@@ -87,23 +87,45 @@ fi
 # 4. Automatically wrap unbounded test-runner, one-liner, interpreter, and stream-probe commands in
 #    run-with-timeout.sh so background tasks (task-N) can never hang forever on an SSE/ASGITransport
 #    deadlock, `aiter_lines(): break` probe, or unclosed server.
+is_watchdog_cmd=0
+if ! printf '%s\n' "$cmd" | grep -Eq '(&&|\|\||;)' \
+  && printf '%s\n' "$cmd" | grep -Eq '(^|[[:space:]]|/)scripts/subagent-watchdog\.sh([[:space:]]|$)|(^|[[:space:]])subagent-watchdog\.sh([[:space:]]|$)'; then
+  is_watchdog_cmd=1
+fi
+
 new_cmd=""
 if [ "$is_daemon" != "true" ]; then
-  # Skip commands that already invoke run-with-timeout.sh, test pre-run-command.sh itself, or detach a daemon (nohup / disown)
-  if ! printf '%s\n' "$cmd" | grep -Eq '(run-with-timeout\.sh|pre-run-command\.sh|(^|[[:space:]]|;|&&|\|\|)(nohup|disown)([[:space:]]|$))'; then
+  # Skip commands that already invoke run-with-timeout.sh, pre-run-command.sh, subagent-watchdog.sh, or detach a daemon (nohup / disown)
+  if [ "$is_watchdog_cmd" -eq 0 ] && ! printf '%s\n' "$cmd" | grep -Eq '(run-with-timeout\.sh|pre-run-command\.sh|(^|[[:space:]]|;|&&|\|\|)(nohup|disown)([[:space:]]|$))'; then
     target_cmd="$cmd"
     timeout_sec=""
 
     # 4a. Upgrade `perl -e 'alarm shift; exec @ARGV' <N> <cmd>` to `run-with-timeout.sh <N> -- <cmd>`
-    #     so full descendant process trees are killed and ASGITransport diagnostics are printed on timeout.
+    #     so full descendant process trees are killed and diagnostics are printed on timeout.
     if [[ "$cmd" =~ ^[[:space:]]*perl[[:space:]]+-e[[:space:]]+[\'\"].*alarm[[:space:]]+shift.*exec[[:space:]]+@ARGV[\'\"][[:space:]]+([0-9]+)[[:space:]]+(.+)$ ]]; then
       timeout_sec="${BASH_REMATCH[1]}"
       target_cmd="${BASH_REMATCH[2]}"
     elif ! printf '%s\n' "$cmd" | grep -Eq '((^|[[:space:]])(g?timeout)[[:space:]]+[0-9]+|perl[[:space:]]+-e[[:space:]]+.*alarm|--timeout(=|[[:space:]])[0-9]+)'; then
       # 4b. Test runners (180s targeted / 300s full suite or E2E)
-      if printf '%s\n' "$cmd" | grep -Eq '(^|;|&&|\|\|)[[:space:]]*((uv[[:space:]]+run[[:space:]]+|poetry[[:space:]]+run[[:space:]]+|pipenv[[:space:]]+run[[:space:]]+|([^[:space:]]*/)?python3?[[:space:]]+-m[[:space:]]+)?([^[:space:]]*/)?(pytest|unittest)([[:space:]]|$)|(npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]+)?test([[:space:]:]|$)|(npx[[:space:]]+|pnpm[[:space:]]+|yarn[[:space:]]+|bunx[[:space:]]+)?(vitest|jest|playwright[[:space:]]+test)([[:space:]]|$)|(cargo|go|swift)[[:space:]]+test([[:space:]]|$))'; then
+      # Detect JS/TS test runners including monorepo flags (--filter, -C, --prefix, --cwd, workspace),
+      # exec wrappers (pnpm exec, npm exec, npx, bunx), direct binaries (node_modules/.bin/vitest|jest),
+      # and leading ENV=val prefixes.
+      if printf '%s\n' "$cmd" | grep -Eq '(^|;|&&|\|\|)[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]+[[:space:]]+)*((npm|pnpm|yarn|bun)([[:space:]]+(--filter(=|[[:space:]]+)[^[:space:]]+|-F[[:space:]]+[^[:space:]]+|-C[[:space:]]+[^[:space:]]+|--dir(=|[[:space:]]+)[^[:space:]]+|--prefix(=|[[:space:]]+)[^[:space:]]+|--cwd(=|[[:space:]]+)[^[:space:]]+|--workspace(=|[[:space:]]+)[^[:space:]]+|-w[[:space:]]+[^[:space:]]+|workspace[[:space:]]+[^[:space:]]+|-r|--recursive))*[[:space:]]+((run[[:space:]]+)?test([[:space:]:]|$)|(exec[[:space:]]+|dlx[[:space:]]+)?([^[:space:]]*/)?(vitest|jest|playwright[[:space:]]+test)([[:space:]]|$))|(npx[[:space:]]+|bunx[[:space:]]+)?([^[:space:]]*/)?(vitest|jest|playwright[[:space:]]+test)([[:space:]]|$))'; then
         timeout_sec="${WORKFLOW_TEST_TIMEOUT_SEC:-180}"
-        if printf '%s\n' "$cmd" | grep -Eq '(playwright[[:space:]]+test|test:e2e|(^|[[:space:]])(pytest|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|bun[[:space:]]+test|cargo[[:space:]]+test|swift[[:space:]]+test)[[:space:]]*$)'; then
+        if printf '%s\n' "$cmd" | grep -Eq '(playwright[[:space:]]+test|test:e2e|(^|[[:space:]])(npm|pnpm|yarn|bun)[[:space:]]+test[[:space:]]*$)'; then
+          timeout_sec="${WORKFLOW_SUITE_TIMEOUT_SEC:-300}"
+        fi
+        # Inject CI=true unless CI=, explicit watch mode, or Playwright E2E is specified,
+        # preventing Vitest/Jest from hanging in interactive watch mode without breaking
+        # Playwright's local reuseExistingServer / worker config.
+        if ! printf '%s\n' "$target_cmd" | grep -Eq '(^|[[:space:];&|])CI=' \
+          && ! printf '%s\n' "$target_cmd" | grep -Eq '(--watch([[:space:]]|$)|--watch=true|--watchAll([[:space:]]|$)|--watchAll=true|vitest[[:space:]]+watch([[:space:]]|$))' \
+          && ! printf '%s\n' "$target_cmd" | grep -Eq '((^|[[:space:]/])playwright[[:space:]]+test([[:space:]]|$)|(^|[[:space:]])(run[[:space:]]+)?test:e2e([[:space:]]|$))'; then
+          target_cmd="export CI=true; ${target_cmd}"
+        fi
+      elif printf '%s\n' "$cmd" | grep -Eq '(^|;|&&|\|\|)[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]+[[:space:]]+)*(((uv[[:space:]]+run[[:space:]]+|poetry[[:space:]]+run[[:space:]]+|pipenv[[:space:]]+run[[:space:]]+|([^[:space:]]*/)?python3?[[:space:]]+-m[[:space:]]+)?([^[:space:]]*/)?(pytest|unittest)([[:space:]]|$))|(cargo|go|swift)[[:space:]]+test([[:space:]]|$))'; then
+        timeout_sec="${WORKFLOW_TEST_TIMEOUT_SEC:-180}"
+        if printf '%s\n' "$cmd" | grep -Eq '(^|[[:space:]])(pytest|cargo[[:space:]]+test|swift[[:space:]]+test)[[:space:]]*$'; then
           timeout_sec="${WORKFLOW_SUITE_TIMEOUT_SEC:-300}"
         fi
       # 4c. Ad-hoc one-liners, interpreter invocations (python -c, uv run python, node -e, tsx), and network/stream probes (45s)
@@ -132,8 +154,9 @@ if [ "$is_daemon" != "true" ]; then
 fi
 
 # 5. Normalize WaitMsBeforeAsync to 10000ms for builds, tests, git commit/push, gh, and workflow scripts
+#    (excluding subagent-watchdog.sh, which intentionally backgrounds immediately with WaitMsBeforeAsync: 500)
 need_wait_override=0
-if [ "$wait_ms" -lt 10000 ] 2>/dev/null; then
+if [ "$wait_ms" -lt 10000 ] 2>/dev/null && [ "$is_watchdog_cmd" -eq 0 ]; then
   if [ -n "$new_cmd" ] || printf '%s\n' "$cmd" | grep -Eq '(^|[[:space:]]|;|&&|\|\|)(pytest|uv[[:space:]]+run|npm[[:space:]]+(test|run)|pnpm[[:space:]]+(test|run)|yarn[[:space:]]+(test|build)|cargo[[:space:]]+(test|build|check|clippy)|swift[[:space:]]+(test|build)|go[[:space:]]+(test|build)|git[[:space:]]+(commit|push|pull|fetch)|gh[[:space:]]+(pr|issue|run|api)|act([[:space:]]|$)|bash[[:space:]].*\.sh)'; then
     need_wait_override=1
   fi
