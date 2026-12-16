@@ -1,11 +1,11 @@
 ---
 name: work-spec
-description: End-to-end OpenSpec delivery pipeline: propose a change from text or GitHub issue(s), implement all tasks, run subagent-driven adversarial E2E/formal verification, remediation, and workflow documentation, run /code-review and auto-fix all findings (up to 2 rounds), then automatically sync delta specs to main specs and archive the change.
+description: End-to-end OpenSpec delivery pipeline: parse text or GitHub issue(s), cluster related tasks into one or more cohesive OpenSpec changes in dependency order, and for each change run propose -> apply -> adversarial E2E/formal verification, remediation & workflow docs -> /code-review & auto-fix -> delta-to-main spec sync & archive.
 ---
 
 # Work-Spec Skill
 
-Run the full OpenSpec lifecycle automatically in one command:
+Run the full OpenSpec lifecycle automatically in one command — parsing issues/tasks, grouping related work into **one or more cohesive OpenSpec changes** in dependency order, and executing the full lifecycle for **each** change sequentially:
 **Propose** (`openspec-propose`) → **Apply** (`openspec-apply-change`) → **Adversarial Verification, Remediation & Workflow Docs** → **Code Review & Fix** (`/code-review`, up to 2 rounds) → **Sync & Archive** (`openspec-sync-specs` + `openspec-archive-change`).
 
 Works in any repository that uses OpenSpec, whether or not the individual `openspec-*` skills are installed in that workspace.
@@ -19,7 +19,6 @@ Works in any repository that uses OpenSpec, whether or not the individual `opens
 - **Input**: A free-text description of what to build/fix, or one or more GitHub issue references (`#42`, `42`, `#12,#15`, `#10-12`, or GitHub issue URLs).
 - **`--store <id>`**: Target a registered OpenSpec store (`openspec store list --json`). Once set, pass `--store "<id>"` on every OpenSpec CLI command that accepts it (`new change`, `status`, `instructions`, `list`, `show`, `validate`, `archive`, `doctor`, `context`, `schemas`, `view`).
 - **`--schema <schema-name>`**: Override the default OpenSpec workflow schema.
-- **`--claude`**: Use Claude Opus/Sonnet routing for review/execution instead of default Gemini 4 Neon/Hydrogen.
 - **`--swarm`**: Opt-in only — enables 3-specialist Agent Swarm during `/code-review`. Default is `false` (single `code-reviewer` subagent via `invoke_subagent`).
 
 ## Operating Policy
@@ -32,8 +31,10 @@ Works in any repository that uses OpenSpec, whether or not the individual `opens
   4. Implementation or adversarial flow verification hits a blocker, unresolved product/design ambiguity, or unresolvable test failure.
   5. Code review still has `high` (blocker) findings or failing tests after 2 remediation rounds.
   6. Spec sync is blocked or `openspec validate --specs` fails, or the archive target path already exists.
-- **Live progress**: Use `update_steps` across the 5 stages (`Propose OpenSpec change`, `Implement change tasks`, `Verify flows, remediate, and document`, `Run code review and fix findings`, `Sync delta specs and archive`).
-- **Git state**: Leave commits/PRs to the user (e.g., `/commit` or `/pr`) unless the user explicitly asks to commit.
+- **Live progress**: Use `update_steps`. For a single change, track the 5 stages (`Propose OpenSpec change`, `Implement change tasks`, `Verify flows, remediate, and document`, `Run code review and fix findings`, `Sync delta specs and archive`). For multiple grouped changes (`K > 1`), track one step per change (`Deliver spec change: <slug>`) plus a final summary step (grouping if `K > 10`).
+- **Sequential sync-before-next & partial-failure handling**: When executing multiple changes (`K > 1`), complete **Stages 1 → 5** (including `openspec validate --specs` and archiving into `openspec/changes/archive/`) for change `i` **before** proposing change `i+1`, so downstream changes propose against freshly synced main specs in `openspec/specs/`. If change `i` blocks (Stage 2 failure, unresolved Stage 4 `high` finding, or Stage 5 validation/archive error), halt any dependent downstream changes and report a partial summary listing completed/archived changes, the blocked/active change, and unstarted changes so the user can fix and resume.
+- **Subagent liveness watchdog**: Whenever Stage 3 or Stage 4 dispatches a subagent (`<sub_id>`), launch `bash ~/.gemini/config/plugins/workflow-suite/scripts/subagent-watchdog.sh --subagent "<sub_id>" --parent-id "${ANTIGRAVITY_CONVERSATION_ID:-${CONVERSATION_ID:-}}" --workspace "<repo_root>"` (`WaitMsBeforeAsync: 500`) before ending your turn with zero tool calls. On a watchdog `SUBAGENT_STALLED`, `SUBAGENT_STUCK_WATCH_MODE`, or `SUBAGENT_TIMEOUT` alert, kill `<sub_id>`, sweep orphans (`reap-orphans.sh --kill`), and retry once with the watchdog diagnostics injected.
+- **Git state**: All changes are delivered on your current branch; leave commits/PRs to the user (e.g., `/commit` or `/pr` for a single PR) unless the user explicitly asks to commit.
 
 ---
 
@@ -43,14 +44,14 @@ Works in any repository that uses OpenSpec, whether or not the individual `opens
    - Strip `--store <id>`, `--schema <schema-name>`, `--claude`, and `--swarm`.
    - If the remaining input is empty, ask the user what change or GitHub issue(s) to work on and stop.
    - **GitHub issue(s)** (`#N`, `N`, `#1,#2`, `#A-B`, or issue URLs):
-     - Fetch each issue with:
+     - Expand all issue references/ranges and fetch each issue with:
        ```bash
-       gh issue view <N> --json number,title,body,labels,comments
+       gh issue view <N> --json number,title,body,labels,milestone,comments
        ```
      - If an issue has sub-issues, check `gh api repos/{owner}/{repo}/issues/<N>/sub_issues` (best-effort; ignore if unavailable).
-     - Synthesize a structured brief (requirements, acceptance criteria, constraints, issue numbers) and derive a concise kebab-case change name (e.g., `issue-42-add-user-auth` or `add-user-auth`).
-   - **Free-text input**: Use directly as the requirements brief and derive a concise kebab-case change name.
-   - If the input has material ambiguity that would change scope, external behavior, compatibility, or acceptance criteria, ask the user before creating the change. For minor details, make reasonable assumptions and record them in the planning artifacts.
+     - Extract explicit dependency edges (`Blocked by #N`, `Depends on #N`, `Requires #N`, `Needs #N`) and any existing `openspec/changes/<slug>/` references.
+   - **Free-text input**: Parse distinct goals/tasks and any explicit dependencies.
+   - If the input has material ambiguity that would change scope, external behavior, compatibility, or acceptance criteria, ask the user before creating any change. For minor details, make reasonable assumptions and record them in the planning artifacts.
 
 2. **Verify OpenSpec root (never initialize as a side effect)**:
    - Run `openspec context --json` (with `--store "<id>"` if selected).
@@ -59,16 +60,27 @@ Works in any repository that uses OpenSpec, whether or not the individual `opens
      - Otherwise stop and ask the user whether to initialize OpenSpec (`openspec init`), target a registered store (`--store <id>`), or cancel.
    - When `root.path` is resolved, read `<root.path>/openspec/config.yaml` (or `config.yml` only if `config.yaml` does not exist). If its `context` field is a valid string (`<= 51,200` UTF-8 bytes), apply it as project constraints without copying it into artifacts.
 
+3. **Cluster related issues/tasks into ordered OpenSpec changes**:
+   - Run `openspec list --json` (with `--store "<id>"` if set) to inspect active changes.
+   - **Single issue or single cohesive topic**: Produce 1 planned change (`<name>`).
+   - **Multiple issues or multi-topic input**: Partition the issues/tasks into **cohesive OpenSpec changes** rather than forcing unrelated work into one monolithic change or creating one change per trivial task:
+     - **Combine** issues/tasks that share the same capability/domain, parent Story, overlapping files/contracts, or tightly coupled behavioral boundary into one change with a concise kebab-case slug (e.g., `#10,#11` → `add-user-auth`).
+     - **Split** independent domains/capabilities into separate changes (e.g., `#12,#13` → `billing-webhooks`; `#15` → `fix-csv-export`).
+     - **Reuse** any active change in `openspec list --json` that unambiguously matches a cluster.
+     - **Unique slugs & archive pre-check**: Ensure every planned `<slug>` is unique across all `K` clusters and does not collide with an existing `<planningHome.changesDir>/archive/YYYY-MM-DD-<slug>` (disambiguate upfront before starting Stage 1).
+     - **Order** changes topologically by cross-issue dependencies (hard error on cycles), breaking ties by milestone/issue number.
+   - When `K > 1` changes are planned, print a compact **Spec Change Plan** table (`Order | Change Slug | Issues / Tasks | Action (Propose / Reuse) | Depends On`) before starting Stage 1, then run **Stages 1 → 5** for each change in order (recording a baseline snapshot of modified/untracked files before each change `i` so Stages 3–4 scope strictly to change `i`).
+
 ---
 
-## Stage 1: Propose (`openspec-propose` — Auto-Skip If Already Exists)
+## Stage 1: Propose (`openspec-propose` — Auto-Skip If Already Exists, Per Change)
 
-1. **Check for an existing active change**:
-   - Run `openspec list --json` (with `--store "<id>"` if set) and inspect active changes (name and, when needed, each change's `proposal.md`) against the user's input (exact change name, matching GitHub issue `#N`, or clearly matching description).
+1. **Check for an existing active change for `<name>`**:
+   - Inspect `openspec list --json` (with `--store "<id>"` if set) for the current planned cluster `<name>`.
    - **Exact/unambiguous match found**:
      - Announce: `"Resuming existing change: <name>"`.
      - Run `openspec status --change "<name>" --json` (with `--store "<id>"` if set).
-     - If every required artifact in the transitive `applyRequires` closure is already `done` or `skipped`, **skip Stage 1 completely** (mark the propose step `skipped` in `update_steps`) and jump straight to **Stage 2**.
+     - If every required artifact in the transitive `applyRequires` closure is already `done` or `skipped`, **skip Stage 1 completely** (marking the propose step `skipped` in `update_steps` when `K == 1`) and jump straight to **Stage 2**.
      - If some required artifacts are still missing, generate only the missing artifacts in Step 3 below, then proceed to **Stage 2**.
    - **Multiple ambiguous matches**: Ask the user which existing change to resume or whether to create a new one.
    - **No existing match**: Proceed to Step 2.
@@ -122,24 +134,24 @@ Works in any repository that uses OpenSpec, whether or not the individual `opens
 Follow `rules/qa.md`, `~/.gemini/config/plugins/workflow-suite/skills/qa/SKILL.md` (`--fix --docs`, adding `--deep` for high-risk auth/billing/parser/state-machine changes), and `~/.gemini/config/plugins/workflow-suite/skills/work-spec/references/docs-and-adversarial-verification.md` before dispatching subagents.
 
 1. **Docs-only fast path**:
-   - Inspect changed/untracked files (`git status --porcelain`). If all changes are strictly documentation/spec files (`*.md`, `*.txt`, `*.rst`, `docs/`, `openspec/`, `.planning/`), note that Stage 3 was skipped for docs-only changes and proceed to Stage 4.
+   - Inspect the files touched by the current change `<name>` (when `K == 1`, `git status --porcelain`; when `K > 1`, only files created/modified since change `i` began). If all files touched by change `i` are strictly documentation/spec files (`*.md`, `*.txt`, `*.rst`, `docs/`, `openspec/`, `.planning/`), note that Stage 3 was skipped for docs-only changes and proceed to Stage 4.
 
 2. **Pass A — Adversarial Flow Verifier & Remediator (subagent)**:
-   - Dispatch `invoke_subagent` (`TypeName: "work-exec-neon"` for complex/state-machine/security/multi-module changes or `TypeName: "work-exec"` for standard changes, `Model: "inherit"`, `Role: "Adversarial Flow Verifier"`). End the spawn turn with **zero tool calls** and wait for `<SYSTEM_MESSAGE>`.
+   - Dispatch `invoke_subagent` (`TypeName: "work-exec"`, `Model: "pro"` for complex/state-machine/security/multi-module changes or `Model: "inherit"` for standard changes, `Role: "Adversarial Flow Verifier"`), launch `subagent-watchdog.sh` (`WaitMsBeforeAsync: 500`), then end the spawn turn with **zero further tool calls** and wait for `<SYSTEM_MESSAGE>`.
    - **Mandate**:
      - Challenge the correctness, clarity, and completeness of the implementation against the OpenSpec delta specs and logical human/agent workflows — **never** write tests merely to align with the current state.
      - If any behavior, error path, contract, or UX is unclear or poorly implemented, **remediate it directly in code** (and update affected specs/tests) instead of working around it.
      - Cover the logical user/agent flows with the repository's appropriate E2E framework (e.g., Playwright/Cypress for web UI, XCUITest/Swift Testing/Maestro for native/mobile, multi-step HTTP/gRPC/CLI integration tests for services/CLIs/agent tools) and repo-appropriate formal or lightweight formal verification (existing TLA+/Alloy/Lean/Kani/schema provers, or property-based/state-machine/invariant tests per `rules/testing.md`).
-   - **Mandatory teardown**: Immediately call `manage_subagents(Action: "kill", ConversationIds: ["<conversation_id>"])` when its completion `<SYSTEM_MESSAGE>` arrives.
+   - **Mandatory teardown**: Immediately call `manage_subagents(Action: "kill", ConversationIds: ["<conversation_id>"])` (and kill the watchdog task if still running) when its completion `<SYSTEM_MESSAGE>` arrives.
    - If Pass A reports an unresolvable product/design ambiguity, pause and ask the user before continuing.
 
 3. **Pass B — Workflow Documenter (subagent)**:
    - Run **after Pass A** so docs match the final remediated, verified behavior.
-   - Dispatch `invoke_subagent` (`TypeName: "work-exec"`, `Model: "inherit"`, `Role: "Workflow Documenter"`). End the spawn turn with **zero tool calls** and wait for `<SYSTEM_MESSAGE>`.
+   - Dispatch `invoke_subagent` (`TypeName: "work-exec"`, `Model: "inherit"`, `Role: "Workflow Documenter"`), launch `subagent-watchdog.sh` (`WaitMsBeforeAsync: 500`), then end the spawn turn with **zero further tool calls** and wait for `<SYSTEM_MESSAGE>`.
    - **Mandate**:
      - Draft or update documentation organized around **logical human (or operator/agent) workflows** for the features introduced or changed.
      - **Repo-appropriate surface**: Write end-user workflow docs when the repository has an end-user doc surface (`docs/guides/`, `docs/user/`, docs site, user-facing `README.md`); if the repository has no end-user docs, document **internally** (`docs/workflows/`, `docs/guides/`, `docs/architecture/`, `docs/runbooks/`, `docs/`, or `README.md`) for operators, developers, or agent callers. Update relevant doc indexes/nav links.
-   - **Mandatory teardown**: Immediately call `manage_subagents(Action: "kill", ConversationIds: ["<conversation_id>"])` when its completion `<SYSTEM_MESSAGE>` arrives.
+   - **Mandatory teardown**: Immediately call `manage_subagents(Action: "kill", ConversationIds: ["<conversation_id>"])` (and kill the watchdog task if still running) when its completion `<SYSTEM_MESSAGE>` arrives.
 
 4. **Post-remediation verification gate**:
    - Confirm tests, E2E/invariant checks, typecheck, and lint pass after Pass A & Pass B before entering Stage 4.
@@ -149,13 +161,13 @@ Follow `rules/qa.md`, `~/.gemini/config/plugins/workflow-suite/skills/qa/SKILL.m
 ## Stage 4: Code Review & Auto-Fix All Findings (Max 2 Rounds)
 
 1. **Docs-only fast path**:
-   - Inspect changed/untracked files (`git status --porcelain`). If all changes are strictly documentation/spec files (`*.md`, `*.txt`, `*.rst`, `docs/`, `openspec/`, `.planning/`), note that code review was skipped for docs-only changes and proceed to Stage 5.
+   - Inspect the files touched by the current change `<name>` (scoped to change `i` when `K > 1`). If all files touched by change `i` are strictly documentation/spec files (`*.md`, `*.txt`, `*.rst`, `docs/`, `openspec/`, `.planning/`), note that code review was skipped for docs-only changes and proceed to Stage 5.
 
 2. **Review & remediation loop (up to 2 rounds)**:
    - For `round` in `1..2`:
      - **Run `/code-review`**:
-       - **Default (`--swarm` not passed)**: Dispatch `invoke_subagent` with `TypeName: "code-reviewer"`, `Model: "inherit"`, `Role: "Code Reviewer"`, passing the change summary, OpenSpec delta spec paths, and instructions to review the working tree/staged diff (including Stage 3 remediations, E2E/formal tests, and workflow docs) against `/code-review` standards (correctness, concurrency, security, breaking changes, resource/performance, tests, and spec conformance). End the spawn turn with **zero tool calls** and wait for `<SYSTEM_MESSAGE>`.
-       - **Mandatory teardown**: As soon as `code-reviewer`'s completion `<SYSTEM_MESSAGE>` (`sender=<conversation_id>`) arrives, **immediately terminate it** via `manage_subagents(Action: "kill", ConversationIds: ["<conversation_id>"])` before fixing or proceeding.
+       - **Default (`--swarm` not passed)**: Dispatch `invoke_subagent` with `TypeName: "code-reviewer"`, `Model: "inherit"`, `Role: "Code Reviewer"`, passing the change summary, OpenSpec delta spec paths, and the exact file list touched by change `<name>` (so `K > 1` runs do not re-review already-archived changes) against `/code-review` standards (correctness, concurrency, security, breaking changes, resource/performance, tests, and spec conformance). Launch `subagent-watchdog.sh` (`WaitMsBeforeAsync: 500`), then end the spawn turn with **zero further tool calls** and wait for `<SYSTEM_MESSAGE>`.
+       - **Mandatory teardown**: As soon as `code-reviewer`'s completion `<SYSTEM_MESSAGE>` (`sender=<conversation_id>`) arrives, **immediately terminate it** via `manage_subagents(Action: "kill", ConversationIds: ["<conversation_id>"])` (and kill the watchdog task if still running) before fixing or proceeding.
        - **Opt-in `--swarm` only**: Follow `/code-review --swarm` (3 specialists), deduplicate findings, and kill workers before proceeding.
      - **Evaluate findings**:
        - If **0 findings** across `high`, `medium`, and `low`: break out of the loop and proceed to Stage 5.
@@ -200,14 +212,13 @@ Follow `rules/qa.md`, `~/.gemini/config/plugins/workflow-suite/skills/qa/SKILL.m
      mv "<changeRoot>" "<planningHome.changesDir>/archive/<target-name>"
      ```
 
-4. **Final summary**:
-   Mark all steps done via `update_steps` and present a concise report:
-   - **Change**: `<name>` (source text or GitHub issue `#N` links)
-   - **Tasks**: `N/N complete`
+4. **Final summary** (after all `K` planned changes finish Stages 1–5):
+   Mark all steps done via `update_steps` and present a concise report covering every delivered change:
+   - **Changes (`K/K`)**: `<name>` (source text or GitHub issue `#N` links) and archive path `<planningHome.changesDir>/archive/<target-name>/`
+   - **Tasks**: `N/N complete` per change
    - **Verification**: test/lint/typecheck commands run and status
    - **Adversarial Flow Verification & Remediation**: implementation flaws challenged/remediated, E2E flow tests & formal/invariant checks run (or skipped for docs-only)
    - **Workflow Docs**: end-user or internal workflow docs created/updated
    - **Code Review**: rounds run, findings fixed (high/medium/low)
    - **Specs**: `✓ Synced to main specs` (listing updated capabilities) or `No delta specs`
-   - **Archived to**: `<planningHome.changesDir>/archive/<target-name>/`
-   - **Next step**: show `git status -sb` summary so the user can commit (`/commit`) or open a PR (`/pr`).
+   - **Next step**: show `git status -sb` summary so the user can commit (`/commit`) or open a single PR (`/pr`).

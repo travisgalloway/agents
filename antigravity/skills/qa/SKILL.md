@@ -72,7 +72,7 @@ Before inspecting implementation internals, construct a concise QA Charter groun
 Dispatch the **Adversarial QA Verifier** subagent via `invoke_subagent` (or run inline only for trivial 1-file checks):
 
 - **Subagent selection**:
-  - `work-exec-neon` (`Model: "inherit"`, Neon Medium/High) for `--deep`, cross-repo, complex state machines, security/auth, or multi-archetype targets.
+  - `work-exec` (`Model: "pro"`) for `--deep`, cross-repo, complex state machines, security/auth, or multi-archetype targets.
   - `work-exec` (`Model: "inherit"` on Hydrogen High / `--claude`) for standard single-repo targets.
   - `Role: "Adversarial QA Verifier"`.
 - **Reactive wakeup**: End the spawn turn with **zero tool calls** and wait for `<SYSTEM_MESSAGE>`.

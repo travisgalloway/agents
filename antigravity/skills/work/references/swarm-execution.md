@@ -13,7 +13,7 @@ Default `/work` and `/backlog` runs execute sequentially on a single branch (`{r
    - **Default Execution (`hydrogen` / `hydrogen-high`)**: `"gemini-4-hydrogen-high"` (default) or **`"claude-opus-5-5-medium"`** (`--claude`) — default for all well-specified wave issue authors and `@verifier`.
    - **Intensive Execution (`hydrogen-xhigh`)**: `"gemini-4-hydrogen-xhigh"` (default) or **`"claude-opus-5-5-medium"`** (`--claude`) — for dense algorithmic or multi-step test-fix issues.
    - **Complex / Architectural Execution (`neon` / `neon-high` / `argon` / `pro` / `better` / `opus`)**: `"gemini-4-neon-medium"` or `"gemini-4-neon-high"` (default) or **`"claude-opus-5-5-medium"`** (`--claude`) — for complex multi-module, concurrency, security, or architectural issues.
-   - **Frontier Escalation (`carbon` / `best` / `opus-high` — USER APPROVAL REQUIRED)**: `"gemini-4-carbon-medium"` (only after explicit user approval via `ask_question` or explicit `carbon`/`best` CLI flag) or **`"claude-opus-5-5-high"`** (`--claude`).
+   - **Default / Fast / Complex Workers**: Leave `model` unset so workers inherit the active session model (or select a model explicitly if requested via `swarm{action: "models"}`).
 2. **Isolated Shared Worktrees (`workspace: "share"`) Folded into Single `{run_branch}`**:
    - Each wave author works in its `workspace: "share"` worktree off `{run_branch}`, runs its tests until passing, and creates **one commit** (`<type>(<scope>): <summary> (#{n})`).
    - Once `@verifier` verifies an author's commit and tests, the coordinator cherry-picks/fast-forwards that issue's commit onto `{run_branch}` in `{repo_root}` **before** calling `swarm{action: "kill", name: "issue-{n}"}`.
@@ -61,7 +61,7 @@ Default `/work` and `/backlog` runs execute sequentially on a single branch (`{r
      - `hydrogen-xhigh` / `xhigh` (**Intensive Execution**) → `"gemini-4-hydrogen-xhigh"` (or `"claude-opus-5-5-medium"` under `--claude`)
      - `neon` / `argon` / `pro` / `better` / `opus` (**Complex / Architectural**) → `"gemini-4-neon-medium"` (or `"claude-opus-5-5-medium"` under `--claude`)
      - `neon-high` / `neon-xhigh` (**Deep Complex**) → `"gemini-4-neon-high"` (or `"claude-opus-5-5-high"` under `--claude`)
-     - `carbon` / `best` / `opus-high` (**User Approval Required**) → `"gemini-4-carbon-medium"` only after explicit user approval via `ask_question` or CLI flag (or `"claude-opus-5-5-high"` under `--claude`)
+     - `complex` / `pro` → leave unset (inherits session model) or pick a stronger model from `swarm{action: "models"}`
    - Spawn each author with a concise brief:
      ```json
      {
@@ -82,7 +82,7 @@ On Turn 2+, drive the wave to completion:
 
 1. **Wait Free with `swarm_wait{since: LAST}`**: Track `LAST` as the highest `#seq` read from `read_board`.
 2. **Handle Quota Exhaustion or Escalation via `swarm{action: "model"}` (Never `kill` + `add`)**:
-   - **Escalation (`Hydrogen High → Neon Medium → Neon High` → User-Approved `Carbon` or `Opus Medium → Opus High`)**: If a default author fails two verification rounds, escalate in place via `swarm{action: "model", name: "issue-{n}", model: "gemini-4-neon-medium"}` or `"gemini-4-neon-high"` (or `"claude-opus-5-5-high"` under `--claude`). Only escalate to `"gemini-4-carbon-medium"` after explicit user approval via `ask_question`.
+   - **Escalation**: If a worker fails two verification rounds, escalate in place via `swarm{action: "model", name: "issue-{n}", model: "..."}` using a stronger model listed by `swarm{action: "models"}`.
    - **Quota fallback**: Step down `neon-high → neon-medium → hydrogen-high → hydrogen-low` via `swarm{action: "model"}` if a model hits `[quota]`.
 3. **Land Verified Commit onto Single `{run_branch}` BEFORE `swarm{action: "kill"}` (Critical)**:
    - `swarm{action: "kill"}` permanently deletes the worker's `share` workspace.

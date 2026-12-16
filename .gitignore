@@ -1,6 +1,10 @@
 .DS_Store
 *.swp
 
+# Local Antigravity runtime state and git worktrees
+.agents/
+.worktrees/
+
 # Runtime state under ~/.claude. None of it belongs here, and every path is listed by
 # name so a stray copy is caught rather than committed.
 claude/backups/

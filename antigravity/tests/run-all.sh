@@ -8,7 +8,7 @@ rc=0
 total=0
 unknown=""
 
-SUITES="lint-skills-and-agents hooks-guards backlog-and-work-pipeline wait-and-ship-pr"
+SUITES="lint-skills-and-agents hooks-guards subagent-watchdog backlog-and-work-pipeline wait-and-ship-pr"
 
 for t in $SUITES; do
   printf '\033[1m━━ %s\033[0m\n' "$t"

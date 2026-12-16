@@ -1,32 +1,29 @@
 ---
 name: automerge
-description: Drive open PRs to a squash merge autonomously using Hydrogen High / Opus Medium by default and escalating to Neon Medium / High for complex remediation (Carbon only with user approval; optional opt-in multi-PR Agent Swarm remediation via --swarm).
+description: Drive open PRs to a squash merge autonomously using model-independent capability tiers (inherit/flash/pro; optional opt-in multi-PR Agent Swarm remediation via --swarm).
 ---
 
 # Automerge Skill
 
 Autonomously drive one or more open pull requests to a clean squash merge by orchestrating review remediation, CI validation, and merge-gate verification.
 
-## Operating Mode, Role-Based Remediation Ladder, `--claude` & Opt-In `--swarm`
+## Operating Mode, Tier Escalation Ladder & Opt-In `--swarm`
 - Runs without pausing for approval (`ask_question` is never called during an `/automerge` run).
-- **Hydrogen → Neon Remediation Ladder (Carbon Strictly User-Approved)**:
-  - Keep the coordinator session on **Gemini 4 Neon Medium** (`gemini-4-neon-medium`, or `claude-opus-5-5-medium` under `--claude`).
-  - **Default Delegated Execution (Attempts 1–2 — Hydrogen High)**: Switch to `gemini-4-hydrogen-high` → `remediator` on `Model: "inherit"` (or `claude-opus-5-5-medium` under `--claude`), restoring `gemini-4-neon-medium` on return.
-  - **Complex / Architectural Escalation (Attempts 3–5 or `ESCALATE` — Neon Medium / High)**: `work-exec-neon` on `Model: "inherit"` (`gemini-4-neon-medium` with 0 switches, escalating to `gemini-4-neon-high` on attempt 4–5; or `work-exec-carbon` on `claude-opus-5-5-high` under `--claude`).
-  - **Carbon Escalation (USER APPROVAL REQUIRED)**: Never auto-escalate to `gemini-4-carbon-*`. Only switch to `gemini-4-carbon-medium` and dispatch `work-exec-carbon` after explicit user approval via `ask_question`.
-  - When `--claude` is passed, also write `{repo_root}/.agents/claude-active` at Step 1 and remove it after Step 4 so `pre-commit.sh` uses Claude credits.
+- **Model-Independent Remediation Ladder (`inherit` → `pro`)**:
+  - **Default Delegated Execution (Attempts 1–2)**: Dispatch `remediator` with `Model: "inherit"` (zero session model switches).
+  - **Complex / Architectural Escalation (Attempts 3–5 or `ESCALATE`)**: Dispatch `work-exec` with `Model: "pro"` and prior attempt history.
 - **Opt-In Multi-PR Native Agent Swarm Mode (`--swarm` or `swarm` flag ONLY — OFF by default)**:
-  - Agent Swarms burn tokens quickly and are **never** used unless `--swarm` (or `swarm`) is explicitly passed (e.g. `/automerge all --swarm` or `/automerge all --claude --swarm`).
-  - When `--swarm` is explicitly passed with multiple open PRs, launch a native **Agent Swarm** (`swarm{action: "title", title: "automerge: ..."}`, writing `.agents/swarm-active`): add one `pr-{n}` worker per failing/unreviewed PR (`workspace: "share"`, `model: "gemini-4-hydrogen-high"` default or `"claude-opus-5-5-medium"` under `--claude`), adding `monitor` (`gemini-4-hydrogen-low`)/`narrator` only when `≥ 4` PR workers run concurrently.
-  - Each `pr-{n}` worker checks out its PR branch in its `share` worktree, fixes failing checks / resolves review threads, pushes to `origin/{headRefName}`, and posts `@coordinator READY #{pr_number} · sha={sha}`. Escalate stubborn `pr-{n}` workers in place via `swarm{action: "model", name: "pr-{n}", model: "..."}` (`hydrogen-high -> neon-medium -> neon-high` default, or `claude-opus-5-5-medium -> claude-opus-5-5-high` under `--claude`; only escalate to `carbon` after explicit user approval). Once ready, retire workers (`swarm{action: "kill"}`), post `[done]`, remove `.agents/swarm-active`, and squash-merge sequentially in queue order.
-- **Zero-tool-call reactive wakeup (NEVER call `schedule`, NEVER poll, NEVER kill on spawn)**:
-  1. **When `invoke_subagent` returns `Created the following subagent: { "conversationId": "{remediator_id}" }`**: Output a 1-sentence status message and **end your turn immediately with ZERO tool calls (`tool_calls: []`)**.
-  2. **Only after `<SYSTEM_MESSAGE>` from `sender={remediator_id}` arrives**: Call `manage_subagents(Action: "kill", ConversationIds: ["{remediator_id}"])` and proceed.
+  - Agent Swarms burn tokens quickly and are **never** used unless `--swarm` (or `swarm`) is explicitly passed (e.g. `/automerge all --swarm`).
+  - When `--swarm` is explicitly passed with multiple open PRs, launch a native **Agent Swarm** (`swarm{action: "title", title: "automerge: ..."}`, writing `.agents/swarm-active`): add one `pr-{n}` worker per failing/unreviewed PR (`workspace: "share"`, leaving `model` unset so workers inherit the session model), adding `monitor`/`narrator` only when `≥ 4` PR workers run concurrently.
+  - Each `pr-{n}` worker checks out its PR branch in its `share` worktree, fixes failing checks / resolves review threads, pushes to `origin/{headRefName}`, and posts `@coordinator READY #{pr_number} · sha={sha}`. Once ready, retire workers (`swarm{action: "kill"}`), post `[done]`, remove `.agents/swarm-active`, and squash-merge sequentially in queue order.
+- **Zero-tool-call reactive wakeup + liveness watchdog (NEVER call `schedule`, NEVER poll, NEVER kill healthy subagents on spawn)**:
+  1. **When `invoke_subagent` returns `Created the following subagent: { "conversationId": "{remediator_id}" }`**: Launch `bash ~/.gemini/config/plugins/workflow-suite/scripts/subagent-watchdog.sh --subagent "{remediator_id}" --parent-id "${ANTIGRAVITY_CONVERSATION_ID:-${CONVERSATION_ID:-}}" --workspace "{repo_root}"` (`WaitMsBeforeAsync: 500`), output a 1-sentence status message, and **end your turn immediately with ZERO further tool calls (`tool_calls: []`)**.
+  2. **Only after `<SYSTEM_MESSAGE>` from `sender={remediator_id}` (or a `subagent-watchdog.sh` `SUBAGENT_STALLED` / `SUBAGENT_STUCK_WATCH_MODE` / `SUBAGENT_TIMEOUT` alert) arrives**: Call `manage_subagents(Action: "kill", ConversationIds: ["{remediator_id}"])`, kill any remaining watchdog task, and proceed (or sweep orphans and escalate on watchdog stall).
 - **Sentinel-guarded via `Stop` hook**: Writes `.agents/automerge-active-{pr_number}` before starting each PR's cycle so `stop-guard.sh` prevents premature stops when `fullyIdle` is `true` while the PR is still open.
 - Stops only on an **unresolvable blocker** (merge conflict, ambiguous review requirement, exceeding 5 remediation iterations, or unfixable CI failure).
 
 ## Step 1: Parse Scope & Build PR Queue
-Strip optional **`--claude`** (or **`claude`**) flag (`{model_family} = claude`; default `gemini`) and optional **`--swarm`** (or **`swarm`**) flag (`{use_swarm} = true`; default `false`), then require an explicit scope argument (`this`, `all`, or a PR number / list / range; if no argument is passed, stop and display usage rather than guessing):
+Strip optional **`--swarm`** (or **`swarm`**) flag (`{use_swarm} = true`; default `false`), then require an explicit scope argument (`this`, `all`, or a PR number / list / range; if no argument is passed, stop and display usage rather than guessing):
 - **`this`**: Target the open PR for the active branch (`gh pr list --head "$(git branch --show-current)" --state open --json number,headRefName,title -q '.[0]'`).
 - **`all`**: Enumerate all open non-draft PRs (`gh pr list --state open --draft=false --json number,headRefName,title`).
 - **Specific PR or Range** (`#42`, `42`, `#10-15`, `#2,#5`): Parse into an ordered, deduplicated ascending list of PR numbers and validate each with `gh pr view {n} --json number,headRefName,title,state,isDraft`.
@@ -51,9 +48,9 @@ For each PR in the queue (max 5 remediation iterations; or concurrently across f
      - **Never wait on CI twice**: Once the single batched commit is verified locally, pushed, and review threads are resolved, return immediately to Step 2.1 (`wait-pr-checks.sh --merge`) so remote CI is awaited **once** and squash-merged immediately on green.
    - Check out `{headRefName}` (`gh pr checkout {pr_number}` if not already on that branch/worktree) and execute by scope & iteration:
      - **Single-PR Warm Fast Path (`this` or 1 PR, Attempt 1, non-swarm)**: Remediate directly in the current warm session (zero cold subagent spawn overhead, following the combined local-first rule above), then loop straight back to Step 2.1.
-     - **Multi-PR Queue (`all` / list) or Attempt 2 (Hydrogen High — Delegated `remediator`)**: Switch to `gemini-4-hydrogen-high` → `invoke_subagent` with `TypeName: "remediator"`, `Model: "inherit"` (or `claude-opus-5-5-medium` under `--claude`), passing the exact `CI_FAILED` / `REVIEWS_PENDING` output from Step 2.1, restoring `gemini-4-neon-medium` on return.
-     - **Attempts 3–5 or `ESCALATE` returned (Neon Medium / High — Complex Execution)**: `invoke_subagent` with `TypeName: "work-exec-neon"`, `Model: "inherit"` (`gemini-4-neon-medium` on Attempt 3, switching to `gemini-4-neon-high` on Attempts 4–5; or `claude-opus-5-5-high` under `--claude`), passing the `CI_FAILED` / `REVIEWS_PENDING` details and prior attempt history. Never escalate to `gemini-4-carbon-*` without explicit user approval via `ask_question`.
-   - When a subagent is invoked, end your turn immediately with zero tool calls (`tool_calls: []`). On return, kill the subagent via `manage_subagents(Action: "kill", ConversationIds: ["{remediator_id}"])`. If it reports an unresolvable `BLOCKED` after Neon (or API failure), remove `.agents/automerge-active-{pr_number}` and stop; otherwise loop back to Step 2.1.
+     - **Multi-PR Queue (`all` / list) or Attempt 2 (`remediator`)**: Dispatch `invoke_subagent` with `TypeName: "remediator"`, `Model: "inherit"`, passing the exact `CI_FAILED` / `REVIEWS_PENDING` output from Step 2.1.
+     - **Attempts 3–5 or `ESCALATE` returned (`work-exec` `pro`)**: Dispatch `invoke_subagent` with `TypeName: "work-exec"`, `Model: "pro"`, passing the `CI_FAILED` / `REVIEWS_PENDING` details and prior attempt history.
+   - When a subagent is invoked, launch `subagent-watchdog.sh` (`WaitMsBeforeAsync: 500`), then end your turn immediately with zero further tool calls (`tool_calls: []`). On return, kill the subagent via `manage_subagents(Action: "kill", ConversationIds: ["{remediator_id}"])`. If it reports an unresolvable `BLOCKED` after `pro` escalation (or API failure), remove `.agents/automerge-active-{pr_number}` and stop; otherwise loop back to Step 2.1.
 
 ## Step 3: Post-Merge Sync
 ```bash
@@ -62,14 +59,14 @@ git fetch --all -p
 git merge --ff-only origin/{integration_branch}
 ```
 
-## Step 4: Follow-Up PR for Deferred Large Refactors (Neon Complex Tier)
+## Step 4: Follow-Up PR for Deferred Large Refactors (`work-exec` `pro`)
 Check whether any large refactors from review comments were queued in `{repo_root}/.agents/copilot-followups.jsonl`:
 ```bash
 [ -s "{repo_root}/.agents/copilot-followups.jsonl" ] && cat "{repo_root}/.agents/copilot-followups.jsonl"
 ```
 If non-empty:
 1. Create `fix/copilot-review-followup-${first_pr}` from `{integration_branch}`.
-2. Dispatch **`work-exec-neon` (`Model: "inherit"`, `gemini-4-neon-medium` or `gemini-4-neon-high` for >8 files / concurrency / security)** (or `claude-opus-5-5-medium` / `high` under `--claude`). Only escalate to `work-exec-carbon` (`gemini-4-carbon-medium`) with explicit user approval. End your turn with zero tool calls, and kill the subagent via `manage_subagents(Action: "kill", ConversationIds: ["<conversation_id>"])` as soon as its completion `<SYSTEM_MESSAGE>` arrives.
+2. Dispatch **`work-exec` (`Model: "pro"`)**, launch `subagent-watchdog.sh` (`WaitMsBeforeAsync: 500`), end your turn with zero further tool calls, and kill the subagent via `manage_subagents(Action: "kill", ConversationIds: ["<conversation_id>"])` as soon as its completion `<SYSTEM_MESSAGE>` arrives.
 3. Ship and automerge via:
    ```bash
    bash ~/.gemini/config/plugins/workflow-suite/scripts/ship-branch.sh \

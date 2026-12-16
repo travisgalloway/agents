@@ -2,5 +2,5 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "workflow-suite",
   "version": "1.1.0",
-  "description": "Native Antigravity Git workflow suite: conventional commits, single-branch backlog/work orchestration, CI/review remediation, automerge, audit suite, Gemini 4 role-based routing (Neon default session/orchestrator/planning/complex exec, Hydrogen preferred delegated subagents, user-approved Carbon; --claude Sonnet/Opus), and opt-in Agent Swarm orchestration (--swarm)."
+  "description": "Native Antigravity Git workflow suite: conventional commits, single-branch backlog/work and OpenSpec orchestration, subagent liveness watchdog, CI/review remediation, automerge, audit suite, model-independent capability-tier routing (inherit/flash/pro), and opt-in Agent Swarm orchestration (--swarm)."
 }
